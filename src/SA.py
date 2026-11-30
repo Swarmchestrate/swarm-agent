@@ -465,6 +465,7 @@ class SwarmAgent:
                 )
                 return False
 
+        self.logger.info(f"[Optimiser] k3s-client input: {method}({kwargs})")
         try:
             result = getattr(get_application_manager(), method)(**kwargs)
             ok = result.get("ok", True) if isinstance(result, dict) else True
