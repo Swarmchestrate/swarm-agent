@@ -433,15 +433,19 @@ class SwarmAgent:
         """
         Carry out one translated action through the k3s-client, or say why not.
 
-        Skipped when: the action is not one the Swarm Agent can do; the target
-        node is not labelled for pinning (k3s-client create_pod pins by the ms_id
-        label, which must hold the node's own name); or a pinned pod for that
-        node already exists (the library keeps one pinned deployment per node,
-        so a repeat would change nothing). The cooldown is the caller's.
+        Skipped when: the action is not one the Swarm Agent can do; or a pinned
+        pod for that node already exists (the library keeps one pinned deployment
+        per node, so a repeat would change nothing). Node labelling and pinning
+        validation is handled by k3s-client v0.4.0+. The cooldown is the caller's.
+
+        k3s-client v0.4.0+ raises K3sClientError for validation failures (e.g.,
+        node labels, pod readiness). These are logged as "not executed" and do
+        not crash the agent.
 
         Returns True when the call was made and succeeded.
         """
-        from k3s_client_input import get_application_manager, get_node_labels
+        from k3s_client_input import get_application_manager
+        from k3s_client.exceptions import K3sClientError
 
         method, kwargs = call.get("method"), call.get("kwargs") or {}
         if not call.get("supported") or not method:
@@ -450,13 +454,6 @@ class SwarmAgent:
 
         if method == "create_pod":
             node = kwargs.get("nodeid")
-            label = get_node_labels().get(node)
-            if label != node:
-                self.logger.info(
-                    f"[Optimiser] not executed: node '{node}' carries ms_id={label!r}; "
-                    f"k3s-client pinning needs it to be the node's own name"
-                )
-                return False
             already = [
                 p for pods in mapping.values() for p, n in pods.items()
                 if n == node and "-pinned-" in p
@@ -471,6 +468,9 @@ class SwarmAgent:
         try:
             result = getattr(get_application_manager(), method)(**kwargs)
             ok = result.get("ok", True) if isinstance(result, dict) else True
+        except K3sClientError as e:
+            self.logger.info(f"[Optimiser] not executed: {e}")
+            return False
         except Exception as e:
             self.logger.warning(f"[Optimiser] {method}({kwargs}) failed: {e}")
             return False
